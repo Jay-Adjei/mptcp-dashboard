@@ -1,13 +1,100 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
-  provider = "prisma-client"
-  output   = "../app/generated/prisma"
+provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
+provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Models for MPTCP Router Management Dashboard
+// -----------------------------------------------------------------------------
+
+// Represents a person using the service (e.g., Admin, or a specific user)
+model User {
+id        String   @id @default(uuid())
+email     String   @unique
+name      String?
+role      Role     @default(USER)
+createdAt DateTime @default(now())
+updatedAt DateTime @updatedAt
+
+// A user can own multiple devices (e.g., a travel router, a phone app)
+devices   Device[]
+}
+
+enum Role {
+USER
+ADMIN
+}
+
+// Represents a physical hardware endpoint (e.g., the GL.iNet router in Accra)
+model Device {
+id          String   @id @default(uuid())
+name        String   // e.g., "Sarah's Accra Router"
+macAddress  String?  @unique
+status      DeviceStatus @default(OFFLINE)
+lastSeen    DateTime?
+createdAt   DateTime @default(now())
+updatedAt   DateTime @updatedAt
+
+// Foreign key linking to the User who owns this device
+ownerId     String
+owner       User     @relation(fields: [ownerId], references: [id])
+
+// A device can have multiple active tunnels/interfaces
+tunnels     Tunnel[]
+
+// A device logs bandwidth over time
+bandwidthLogs BandwidthLog[]
+}
+
+enum DeviceStatus {
+ONLINE
+OFFLINE
+WARNING // e.g., if one of the MPTCP paths drops
+}
+
+// Represents an individual network path (e.g., the MTN LTE link or Telecel Fiber link)
+model Tunnel {
+id          String   @id @default(uuid())
+interface   String   // e.g., "eth1", "wwan0"
+provider    String?  // e.g., "MTN", "Telecel"
+ipAddress   String?  // The local IP assigned to this interface
+status      TunnelStatus @default(DOWN)
+latencyMs   Float?   // Storing the last known ping/latency
+
+// Foreign key linking to the Device it belongs to
+deviceId    String
+device      Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+createdAt   DateTime @default(now())
+updatedAt   DateTime @updatedAt
+}
+
+enum TunnelStatus {
+UP
+DOWN
+DEGRADED
+}
+
+// Represents a snapshot of bandwidth usage for a device
+model BandwidthLog {
+id          String   @id @default(uuid())
+
+// Usage in bytes
+downloadBytes BigInt   @default(0)
+uploadBytes   BigInt   @default(0)
+
+// The specific time period this log represents (e.g., an hourly rollup)
+timestamp   DateTime @default(now())
+
+// Foreign key linking to the Device
+deviceId    String
+device      Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+@@index([deviceId, timestamp]) // Index for faster querying of historical data
 }
