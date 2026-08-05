@@ -1,25 +1,58 @@
-export async function executeCommand(command: string): Promise<string> {
-  // Mocking the response as the actual ssh2 client might be missing or not installed yet.
-  // In a real scenario, this would use ssh2 to connect to the OpenMPTCProuter.
-  
-  if (command === 'omr-tracker' || command === 'uptime') {
-    // Simulate network delay
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    
-    // Simulate a possible error randomly (for testing error states, we won't do it randomly, 
-    // but we'll return successful JSON status)
-    const mockResponse = {
-      uptime: '14 days, 2 hours, 15 minutes',
-      status: 'online',
-      tunnels: [
-        { name: 'MTN LTE', status: 'active', latency: '45ms', type: 'lte' },
-        { name: 'Telecel Fiber', status: 'active', latency: '12ms', type: 'fiber' },
-        { name: 'Starlink', status: 'active', latency: '35ms', type: 'satellite' }
-      ]
+import { Client, ConnectConfig } from 'ssh2';
+
+/**
+ * Executes a command on the remote OpenMPTCProuter server via SSH.
+ * 
+ * @param command - The bash/CLI command to run on the router.
+ * @returns A promise that resolves with the standard output (stdout) of the command.
+ */
+export const executeCommand = (command: string): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const conn = new Client();
+
+    // Connection credentials fetched securely from the .env file
+    const config: ConnectConfig = {
+      host: process.env.ROUTER_HOST || '127.0.0.1',
+      port: Number(process.env.ROUTER_PORT) || 22,
+      username: process.env.ROUTER_USER || 'root',
+      // For production, consider swapping password for privateKey authentication
+      password: process.env.ROUTER_PASSWORD, 
+      readyTimeout: 5000,
     };
-    
-    return JSON.stringify(mockResponse);
-  }
-  
-  throw new Error(`Command ${command} not recognized or failed`);
-}
+
+    conn.on('ready', () => {
+      // Execute the requested command once connected
+      conn.exec(command, (err, stream) => {
+        if (err) {
+          conn.end();
+          return reject(err);
+        }
+
+        let output = '';
+        let errorOutput = '';
+
+        // Collect standard output
+        stream.on('data', (data: Buffer) => {
+          output += data.toString();
+        });
+
+        // Collect error output
+        stream.stderr.on('data', (data: Buffer) => {
+          errorOutput += data.toString();
+        });
+
+        // Handle stream closure and resolve/reject the promise
+        stream.on('close', (code: number, signal: string) => {
+          conn.end();
+          if (code !== 0) {
+            reject(new Error(`Command failed with code ${code}. Error: ${errorOutput}`));
+          } else {
+            resolve(output.trim());
+          }
+        });
+      });
+    }).on('error', (err) => {
+      reject(new Error(`SSH Connection Error: ${err.message}`));
+    }).connect(config);
+  });
+};
